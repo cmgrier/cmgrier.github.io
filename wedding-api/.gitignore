@@ -1,8 +1,0 @@
-node_modules/
-.wrangler/
-.dev.vars
-# Real guest data stays on your machine — this repo is public.
-guests.csv
-guests.sql
-invite-links.csv
-rsvps.csv
