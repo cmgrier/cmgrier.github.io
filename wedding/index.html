@@ -448,8 +448,9 @@ const CONFIG = {
   venueAddress: 'Venue Name, 123 Placeholder Rd, City, ST 00000',
   rsvpDeadline: '2027-08-01',
   meals: ['Chicken', 'Fish', 'Vegetarian'],
-  // Leave empty for demo mode. Later: the URL of the RSVP backend.
-  rsvpEndpoint: '',
+  // The Cloudflare Worker URL, e.g. 'https://wedding-api.<you>.workers.dev'.
+  // Leave empty for demo mode (responses only saved in the visitor's browser).
+  apiBase: '',
   photos: [
     // { src: 'photos/first-date.jpg', caption: 'Our first date', tall: true },
     { src: '', caption: 'Our first date', tall: true },
@@ -546,27 +547,28 @@ CONFIG.photos.forEach(photo => {
 lightbox.addEventListener('click', () => lightbox.close());
 
 /* =====================================================================
-   RSVP
-   API contract (to implement in a backend later):
-     GET  {endpoint}?code=ABC          -> { household, guests:[{name, attending, meal}], ...savedFields }
-     POST {endpoint}  body: JSON        -> { ok: true }
+   RSVP — talks to the Worker in /wedding-api:
+     GET  {apiBase}/rsvp?code=ABC  -> { household, guests:[{id, name, attending, meal}], meals, ...saved }
+     POST {apiBase}/rsvp           -> { ok: true } or { error, message }
    ===================================================================== */
 const DEMO_HOUSEHOLDS = {
-  DEMO123:   { household: 'The Demo Family', guests: [{ name: 'Guest One' }, { name: 'Guest Two' }] },
-  SMITH2027: { household: 'Jordan Smith & Guest', guests: [{ name: 'Jordan Smith' }, { name: 'Plus One' }] },
+  DEMO123:   { household: 'The Demo Family', guests: [{ id: 1, name: 'Guest One' }, { id: 2, name: 'Guest Two' }] },
+  SMITH2027: { household: 'Jordan Smith & Guest', guests: [{ id: 3, name: 'Jordan Smith' }, { id: 4, name: 'Plus One' }] },
 };
 
-const api = CONFIG.rsvpEndpoint ? {
+const API = CONFIG.apiBase.replace(/\/+$/, '');
+const api = API ? {
   async lookup(code) {
-    const res = await fetch(`${CONFIG.rsvpEndpoint}?code=${encodeURIComponent(code)}`);
-    if (!res.ok) throw new Error('lookup failed');
+    const res = await fetch(`${API}/rsvp?code=${encodeURIComponent(code)}`);
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error();
     return res.json();
   },
   async submit(payload) {
-    // text/plain avoids a CORS preflight, which simple backends (e.g. Apps Script) can't answer.
-    const res = await fetch(CONFIG.rsvpEndpoint, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(payload) });
-    if (!res.ok) throw new Error('submit failed');
-    return res.json();
+    const res = await fetch(`${API}/rsvp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.message || '');
+    return data;
   },
 } : {
   async lookup(code) {
@@ -581,7 +583,7 @@ const api = CONFIG.rsvpEndpoint ? {
     return { ok: true };
   },
 };
-if (!CONFIG.rsvpEndpoint) document.getElementById('demo-note').classList.remove('hidden');
+if (!API) document.getElementById('demo-note').classList.remove('hidden');
 
 const $ = id => document.getElementById(id);
 const steps = { find: $('rsvp-find'), form: $('rsvp-form'), done: $('rsvp-done') };
@@ -591,7 +593,7 @@ let current = null; // { code, household, guests, ... }
 function guestCard(g, i) {
   const wrap = document.createElement('div');
   wrap.className = 'guest';
-  const mealOpts = CONFIG.meals.map(m => `<option ${g.meal === m ? 'selected' : ''}>${m}</option>`).join('');
+  const mealOpts = (current.meals || CONFIG.meals).map(m => `<option ${g.meal === m ? 'selected' : ''}>${m}</option>`).join('');
   wrap.innerHTML = `
     <h3></h3>
     <div class="choice" role="radiogroup">
@@ -651,7 +653,7 @@ steps.form.addEventListener('submit', async e => {
   e.preventDefault();
   const guests = current.guests.map((g, i) => {
     const att = steps.form.querySelector(`input[name="att-${i}"]:checked`);
-    return { name: g.name, attending: att ? att.value === 'yes' : null, meal: att && att.value === 'yes' ? $('meal-' + i).value : '' };
+    return { id: g.id, name: g.name, attending: att ? att.value === 'yes' : null, meal: att && att.value === 'yes' ? $('meal-' + i).value : '' };
   });
   if (guests.some(g => g.attending === null)) { $('form-error').textContent = 'Please let us know for each guest.'; return; }
   if (guests.some(g => g.attending && !g.meal)) { $('form-error').textContent = 'Please choose a dinner option for each attending guest.'; return; }
@@ -664,15 +666,15 @@ steps.form.addEventListener('submit', async e => {
   $('submit-btn').disabled = true;
   try {
     await api.submit(payload);
-    current = payload;
+    current = { ...current, ...payload };
     const coming = guests.filter(g => g.attending).length;
     $('done-title').textContent = coming ? 'We can\'t wait to celebrate with you!' : 'We\'ll miss you!';
     $('done-msg').textContent = coming
       ? `We've got ${coming} of ${guests.length} attending. You can change your response any time before ${deadlineText}.`
       : `Thanks for letting us know. If plans change, you can update your response before ${deadlineText}.`;
     show('done');
-  } catch {
-    $('form-error').textContent = "We couldn't save your RSVP. Please try again.";
+  } catch (err) {
+    $('form-error').textContent = err.message || "We couldn't save your RSVP. Please try again.";
   } finally {
     $('submit-btn').disabled = false;
   }

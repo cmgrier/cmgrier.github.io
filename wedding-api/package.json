@@ -1,0 +1,19 @@
+{
+  "name": "wedding-api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:init": "wrangler d1 execute wedding --local --file=schema.sql",
+    "db:init:remote": "wrangler d1 execute wedding --remote --file=schema.sql",
+    "guests:build": "node scripts/import-guests.mjs guests.csv",
+    "guests:load": "wrangler d1 execute wedding --local --file=guests.sql",
+    "guests:load:remote": "wrangler d1 execute wedding --remote --file=guests.sql",
+    "report": "node scripts/report.mjs --local",
+    "report:remote": "node scripts/report.mjs --remote"
+  },
+  "devDependencies": {
+    "wrangler": "4.170.0"
+  }
+}
